@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Playoff Bracket</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:1000px;margin:1.5rem auto;padding:0 1rem;color:#222}
+  #banner{padding:.6rem .9rem;border-radius:6px;background:#eef3ff;margin:.8rem 0}
+  #banner.locked{background:#fde8e8}
+  input,select,button{font-size:1rem;padding:.5rem .7rem;margin:.2rem .2rem .2rem 0}
+  button{cursor:pointer}
+  .hint{color:#666;font-size:.9rem}
+  #bracket{display:flex;gap:1.2rem;overflow-x:auto;padding:1rem 0}
+  .round{display:flex;flex-direction:column;justify-content:space-around;min-width:190px}
+  .round h3{margin:0 0 .5rem;font-size:.95rem;color:#555}
+  .game{border:1px solid #ccc;border-radius:6px;margin:.5rem 0;overflow:hidden}
+  .game button{display:block;width:100%;margin:0;border:0;border-radius:0;background:#fff;text-align:left}
+  .game button+button{border-top:1px solid #ddd}
+  .game button.sel{background:#2e7d32;color:#fff;font-weight:600}
+  .game button:disabled{cursor:default;color:#888}
+  .game button.sel:disabled{color:#fff}
+  #msg{margin-left:.6rem}
+</style>
+</head>
+<body>
+<h1 id="title">Playoff Bracket</h1>
+<div id="banner">Loading…</div>
+
+<div id="login" hidden>
+  <select id="team"></select>
+  <input id="pin" type="password" placeholder="PIN (4+ characters)">
+  <button id="go">Open my bracket</button>
+  <p class="hint">First time? Pick your team and choose a PIN. You'll need that same PIN to edit your bracket later.</p>
+</div>
+
+<div id="app" hidden>
+  <div id="bracket"></div>
+  <button id="save">Save bracket</button><span id="msg"></span>
+</div>
+
+<script>
+const API_URL = "https://script.google.com/macros/s/AKfycbxKEP5NhpYLgo6Kiq2hZMS0rAaquh7NAvQMy8e25X7WLUUisEqQ2m0dlkIpa-sym2n0/exec";   // <-- Apps Script web app URL (ends in /exec)
+
+const $ = id => document.getElementById(id);
+let cfg, picks = {}, who, pin, size, ord, nRounds, seedTeam = {}, teamSeed = {};
+
+async function post(body) {
+  // text/plain avoids a CORS preflight, which Apps Script doesn't support
+  const r = await fetch(API_URL, { method: "POST", body: JSON.stringify(body) });
+  return r.json();
+}
+
+// ---- bracket logic ----
+function order(n) { let o = [1, 2]; while (o.length < n) { const m = o.length * 2 + 1; o = o.flatMap(s => [s, m - s]); } return o; }
+function part(r, g, side) {
+  if (r === 1) { const s = ord[2 * g + side]; return s <= cfg.playoffTeams ? (seedTeam[s] || null) : null; }
+  return win(r - 1, 2 * g + side);
+}
+function win(r, g) {
+  const a = part(r, g, 0), b = part(r, g, 1);
+  if (r === 1 && (!a || !b)) return a || b;          // bye
+  const p = picks[`r${r}g${g}`];
+  return p && (p === a || p === b) ? p : null;
+}
+const games = r => size / 2 ** r;
+function clean() {
+  for (let r = 1; r <= nRounds; r++) for (let g = 0; g < games(r); g++) {
+    const k = `r${r}g${g}`; if (picks[k] && win(r, g) !== picks[k]) delete picks[k];
+  }
+}
+function pick(r, g, team) { picks[`r${r}g${g}`] = team; clean(); render(); }
+
+function label(t) { return t ? `(${teamSeed[t]}) ${t}` : "TBD"; }
+function render() {
+  const el = $("bracket"); el.innerHTML = "";
+  for (let r = 1; r <= nRounds; r++) {
+    const col = document.createElement("div"); col.className = "round";
+    const h = document.createElement("h3");
+    h.textContent = r === nRounds ? "Championship" : r === nRounds - 1 ? "Semifinals" : `Round ${r}`;
+    col.appendChild(h);
+    for (let g = 0; g < games(r); g++) {
+      const a = part(r, g, 0), b = part(r, g, 1);
+      if (r === 1 && !a && !b) continue;
+      const box = document.createElement("div"); box.className = "game";
+      [a, b].forEach(t => {
+        const btn = document.createElement("button");
+        btn.textContent = t ? label(t) : (r === 1 ? "Bye" : "TBD");
+        btn.disabled = !t || (r === 1 && (!a || !b)) || cfg.locked;
+        if (win(r, g) === t && t) btn.classList.add("sel");
+        btn.onclick = () => pick(r, g, t);
+        box.appendChild(btn);
+      });
+      col.appendChild(box);
+    }
+    el.appendChild(col);
+  }
+  $("save").disabled = cfg.locked;
+}
+
+// ---- page flow ----
+async function init() {
+  try { cfg = await (await fetch(API_URL)).json(); } catch (e) { $("banner").textContent = "Couldn't reach the server."; return; }
+  $("title").textContent = cfg.title;
+  document.title = cfg.title;
+  size = 2; while (size < cfg.playoffTeams) size *= 2;
+  ord = order(size); nRounds = Math.log2(size);
+  cfg.teams.forEach(t => { if (t.seed) { seedTeam[t.seed] = t.name; } teamSeed[t.name] = t.seed; });
+
+  const when = cfg.lockTime ? new Date(cfg.lockTime).toLocaleString() : "";
+  $("banner").className = cfg.locked ? "locked" : "";
+  $("banner").textContent = cfg.locked
+    ? "Brackets are locked. You can still look up your own entry."
+    : `Brackets lock${when ? " on " + when : " when the playoffs begin"}. You can edit until then.`;
+
+  $("team").innerHTML = cfg.teams.map(t =>
+    `<option value="${t.name.replace(/"/g, "&quot;")}">${t.name}${cfg.submitted.includes(t.name) ? " ✓" : ""}</option>`).join("");
+  $("login").hidden = false;
+}
+
+$("go").onclick = async () => {
+  who = $("team").value; pin = $("pin").value;
+  if (pin.length < 4) { alert("PIN must be at least 4 characters."); return; }
+  const res = await post({ action: "load", team: who, pin });
+  if (res.error) { alert(res.error); return; }
+  picks = res.picks || {};
+  $("login").hidden = true; $("app").hidden = false;
+  $("title").textContent = `${cfg.title} – ${who}`;
+  render();
+};
+
+$("save").onclick = async () => {
+  for (let r = 1; r <= nRounds; r++) for (let g = 0; g < games(r); g++)
+    if (!win(r, g)) { $("msg").textContent = "Pick a winner for every game first."; return; }
+  $("msg").textContent = "Saving…";
+  const res = await post({ action: "save", team: who, pin, picks });
+  $("msg").textContent = res.error ? res.error : "Saved! You can come back and edit until the lock.";
+};
+
+init();
+</script>
+</body>
+</html>
