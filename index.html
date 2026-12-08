@@ -8,6 +8,7 @@
   body{font-family:system-ui,sans-serif;max-width:1000px;margin:1.5rem auto;padding:0 1rem;color:#222}
   #banner{padding:.6rem .9rem;border-radius:6px;background:#eef3ff;margin:.8rem 0}
   #banner.locked{background:#fde8e8}
+  #countdown{font-size:1.3rem;font-weight:700;margin-top:.3rem}
   input,select,button{font-size:1rem;padding:.5rem .7rem;margin:.2rem .2rem .2rem 0}
   button{cursor:pointer}
   .hint{color:#666;font-size:.9rem}
@@ -21,11 +22,18 @@
   .game button:disabled{cursor:default;color:#888}
   .game button.sel:disabled{color:#fff}
   #msg{margin-left:.6rem}
+  .game button.ok{background:#2e7d32;color:#fff}
+  .game button.bad{background:#c62828;color:#fff}
+  .game button.ok:disabled,.game button.bad:disabled{color:#fff}
+  .cap{font-size:.8rem;color:#555;padding:.25rem .6rem;background:#f4f4f4;border-top:1px solid #ddd}
+  table{border-collapse:collapse;margin:.5rem 0 1rem}
+  th,td{padding:.35rem .8rem;border-bottom:1px solid #ddd;text-align:left}
 </style>
 </head>
 <body>
 <h1 id="title">Playoff Bracket</h1>
 <div id="banner">Loading…</div>
+<div id="board"></div>
 
 <div id="login" hidden>
   <select id="team"></select>
@@ -40,7 +48,7 @@
 </div>
 
 <script>
-const API_URL = "https://script.google.com/macros/s/AKfycbx0m-YVcgOtQXztdXd_cQkc9_L94rgnmZJSS6MCWn8YmeayjM9t7em6aqV-gigxDbGxnQ/exec";   // <-- Apps Script web app URL (ends in /exec)
+const API_URL = "PASTE_YOUR_WEB_APP_URL_HERE";   // <-- Apps Script web app URL (ends in /exec)
 
 const $ = id => document.getElementById(id);
 let cfg, picks = {}, who, pin, size, ord, nRounds, seedTeam = {}, teamSeed = {};
@@ -88,9 +96,13 @@ function render() {
         btn.textContent = t ? label(t) : (r === 1 ? "Bye" : "TBD");
         btn.disabled = !t || (r === 1 && (!a || !b)) || cfg.locked;
         if (win(r, g) === t && t) btn.classList.add("sel");
+        const res = cfg.results && cfg.results[`r${r}g${g}`];
+        if (res && t && win(r, g) === t) btn.classList.add(t === res ? "ok" : "bad");
         btn.onclick = () => pick(r, g, t);
         box.appendChild(btn);
       });
+      const actual = cfg.results && cfg.results[`r${r}g${g}`];
+      if (actual) { const cap = document.createElement("div"); cap.className = "cap"; cap.textContent = "Winner: " + actual; box.appendChild(cap); }
       col.appendChild(box);
     }
     el.appendChild(col);
@@ -115,7 +127,42 @@ async function init() {
 
   $("team").innerHTML = cfg.teams.map(t =>
     `<option value="${t.name.replace(/"/g, "&quot;")}">${t.name}${cfg.submitted.includes(t.name) ? " ✓" : ""}</option>`).join("");
+  startCountdown();
+  showBoard();
   $("login").hidden = false;
+}
+
+function startCountdown() {
+  if (!cfg.lockTime || cfg.locked) return;
+  const end = new Date(cfg.lockTime).getTime();
+  const el = document.createElement("div");
+  el.id = "countdown";
+  $("banner").appendChild(el);
+  const tick = () => {
+    const ms = end - Date.now();
+    if (ms <= 0) {
+      clearInterval(timer);
+      cfg.locked = true;
+      $("banner").className = "locked";
+      $("banner").textContent = "Brackets are now locked. You can still look up your own entry.";
+      if (!$("app").hidden) render();
+      return;
+    }
+    const d = Math.floor(ms / 864e5), h = Math.floor(ms / 36e5) % 24,
+          m = Math.floor(ms / 6e4) % 60, s = Math.floor(ms / 1e3) % 60;
+    el.textContent = `Locks in ${d}d ${h}h ${m}m ${s}s`;
+  };
+  const timer = setInterval(tick, 1000);
+  tick();
+}
+
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function showBoard() {
+  if (!cfg.leaderboard || !cfg.leaderboard.length || !Object.keys(cfg.results || {}).length) return;
+  $("board").innerHTML = "<h2>Leaderboard</h2><table><tr><th>#</th><th>Team</th><th>Points</th><th>Correct</th>" +
+    (cfg.locked ? "<th>Champion pick</th>" : "") + "</tr>" +
+    cfg.leaderboard.map((e, i) => `<tr><td>${i + 1}</td><td>${esc(e.team)}</td><td>${e.score}</td><td>${e.correct}</td>` +
+      (cfg.locked ? `<td>${esc(e.champion)}</td>` : "") + "</tr>").join("") + "</table>";
 }
 
 $("go").onclick = async () => {
